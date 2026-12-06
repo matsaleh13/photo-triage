@@ -248,3 +248,4 @@ palette-warm-yellow
 palette-white
 palette-yellow
 palette-yellow-green
+leaf

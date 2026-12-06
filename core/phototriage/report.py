@@ -50,6 +50,7 @@ body{font:14px system-ui,sans-serif;margin:0;padding:0 12px 80px}
 button{font-size:14px;padding:6px 14px}
 table{border-collapse:collapse;width:100%}td{border-bottom:1px solid #eee;padding:4px 6px;vertical-align:top}
 tr.changed{background:#fff6d6}.sel{width:48px}.tags{width:100%}
+.th{width:360px;max-width:40vw;border-radius:4px;display:block}
 .stack{color:#06c;font-size:12px}textarea{width:100%;height:90px;display:none}
 </style></head><body>
 <div class="bar"><b>__TITLE__</b> &nbsp;<span class="tiles" id="tiles_t"></span>
@@ -63,7 +64,7 @@ tr.changed{background:#fff6d6}.sel{width:48px}.tags{width:100%}
 const ROWS=__ROWS__;
 const tbl=document.getElementById('tbl');
 ROWS.forEach((r,i)=>{const tr=document.createElement('tr');
- tr.innerHTML='<td>'+r.name+(r.stack?'<div class="stack">'+r.stack+'</div>':'')+'</td><td><select class="sel" data-i="'+i+'">'+
+ tr.innerHTML='<td>'+(r.img?'<img class="th" src="'+r.img+'"><br>':'')+r.name+(r.stack?'<div class="stack">'+r.stack+'</div>':'')+'</td><td><select class="sel" data-i="'+i+'">'+
  [1,2,3,4,5].map(n=>'<option'+(n==r.rating?' selected':'')+'>'+n+'</option>').join('')+'</select></td>'+
  '<td><input class="tags" data-i="'+i+'" value="'+r.tags.join(', ')+'"></td><td>'+r.reason+'</td>';
  tbl.appendChild(tr);});
@@ -84,7 +85,24 @@ function apply(){const sels=[...document.querySelectorAll('select')];const tg=[.
 </script></body></html>"""
 
 
-def write_review(path, run_id, title, photos, decs):
+def _thumb(previews, name, w=480):
+    """Base64 JPEG data URI of the preview (None if missing/unreadable)."""
+    if not previews:
+        return None
+    import base64, io
+    f = Path(previews) / name
+    if not f.exists():
+        return None
+    try:
+        from PIL import Image
+        im = Image.open(f); im.thumbnail((w, w)); b = io.BytesIO()
+        im.convert("RGB").save(b, "JPEG", quality=72)
+        return "data:image/jpeg;base64," + base64.b64encode(b.getvalue()).decode()
+    except Exception:
+        return None
+
+
+def write_review(path, run_id, title, photos, decs, previews=None):
     rows = []
     for p in photos:
         d = decs.get(str(p["id"]), {})
@@ -92,7 +110,7 @@ def write_review(path, run_id, title, photos, decs):
             continue
         rows.append({"id": p["id"], "name": html.escape(p["name"]), "rating": d["rating"],
                      "tags": [html.escape(t) for t in d.get("tags", [])],
-                     "reason": html.escape(d.get("reason", "")), "stack": d.get("stack_id") or ""})
+                     "reason": html.escape(d.get("reason", "")), "img": _thumb(previews, p["name"]), "stack": d.get("stack_id") or ""})
     out = (REVIEW_TEMPLATE.replace("__TITLE__", html.escape(title)).replace("__RUN__", run_id)
            .replace("__ROWS__", json.dumps(rows)))
     Path(path).write_text(out, encoding="utf-8")

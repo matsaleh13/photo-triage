@@ -123,10 +123,15 @@ Interactive overrides go back into the log automatically (`apply-review --feedba
 
 ## 9. Modes
 
-- **Interactive**: after each batch is rated (or the whole run), build `review.html` (`phototriage review`):
-  file names (never ids), one dropdown per photo preselected with my rating, editable tag box, Apply at top
-  and bottom, live per-star tiles, "N changed" counter. Nothing is written until the user pastes the APPLY text
-  (`apply-review`), which logs overrides and feeds the feedback log.
+- **Interactive**: review in checkpoints, not once at the end (decided 2026-12-06). Send a checkpoint
+  `review.html` roughly every 100 rated frames (or at the end of the batch that crosses 100), and a final one for
+  the remainder; do not rate more than ~100 frames without the user seeing results. Build it with
+  `phototriage review --run RUN --previews <preview dir>`: file names (never ids), an embedded preview thumbnail
+  in every row (so the user never has to look the file up; the `--previews` flag is required, never omit it),
+  one dropdown per photo preselected with my rating, editable tag box, Apply at top and bottom, live per-star
+  tiles, "N changed" counter. Deliver it with `display: render`. Nothing is written until the user pastes the
+  APPLY text (`apply-review`), which logs overrides and feeds the feedback log. Rate the next checkpoint's
+  frames while waiting; apply overrides before the write phase.
 - **Autonomous**: no approval. Plan the whole selection first, tell the user the plan in one line, then per
   batch: view previews -> record decisions -> payload -> write -> verify -> checkpoint. State lives in the run
   folder, so a compaction or crash resumes with `status` + `next`. Retry a failed write once; if it still fails,

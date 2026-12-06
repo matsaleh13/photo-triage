@@ -204,9 +204,14 @@ def cmd_review(a):
         ids = {i for b in r.read_json("batches.json") if b["batch"] == a.batch for i in b["ids"]}
         photos = [p for p in photos if p["id"] in ids]
     out = a.out or str(r.path / "review.html")
-    n = report.write_review(out, r.read_json("run.json")["run_id"], f"Review: {r.path.name}", photos, decs)
+    n = report.write_review(out, r.read_json("run.json")["run_id"], f"Review: {r.path.name}", photos, decs, previews=a.previews)
     r.event("review_built", rows=n, out=out)
     print(out, n)
+
+
+def _pid(k):
+    """Lightroom ids are ints; folder-run ids are file names."""
+    return int(k) if str(k).isdigit() else str(k)
 
 
 def cmd_apply_review(a):
@@ -226,9 +231,9 @@ def cmd_apply_review(a):
         if cur.get("rating") != v:
             ov.append({"file": names.get(str(k), str(k)), "claude_decision": cur.get("rating"),
                        "user_decision": v, "claude_reason": cur.get("reason", "")})
-            recs.append({"id": int(k), "rating": v, "reason": (cur.get("reason", "") + " [user override]").strip()})
+            recs.append({"id": _pid(k), "rating": v, "reason": (cur.get("reason", "") + " [user override]").strip()})
     for k, t in tags.items():
-        recs.append({"id": int(k), "tags": t})
+        recs.append({"id": _pid(k), "tags": t})
     D.append(r.path / "decisions.jsonl", recs)
     r.event("apply_review", ratings=len(ratings), overrides=len(ov), tag_edits=len(tags))
     if ov and a.feedback_log:
@@ -296,7 +301,7 @@ def main(argv=None):
     add("payload", cmd_payload, ("--phase", dict(required=True)), ("--batch", dict(type=int)), ("--vocab-paths", dict()))
     add("verify", cmd_verify, ("--phase", dict(required=True)), ("--sent", dict(required=True, help="JSON list of ids sent")),
         ("--response", dict(required=True)), ("--batch", dict(type=int)), ("--tool", dict(default="")))
-    add("review", cmd_review, ("--batch", dict(type=int)), ("--out", dict()))
+    add("review", cmd_review, ("--batch", dict(type=int)), ("--out", dict()), ("--previews", dict(help="dir of previews to embed as thumbnails")))
     add("apply-review", cmd_apply_review, ("--text", dict(required=True)), ("--feedback-log", dict()))
     add("report", cmd_report)
     add("status", cmd_status)
