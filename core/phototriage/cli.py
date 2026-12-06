@@ -203,6 +203,10 @@ def cmd_review(a):
     if a.batch:
         ids = {i for b in r.read_json("batches.json") if b["batch"] == a.batch for i in b["ids"]}
         photos = [p for p in photos if p["id"] in ids]
+    rv = r.path / "reviewed.json"
+    if a.new and rv.exists():
+        seen = {str(x) for x in json.loads(rv.read_text(encoding="utf-8"))}
+        photos = [p for p in photos if str(p["id"]) not in seen]
     out = a.out or str(r.path / "review.html")
     n = report.write_review(out, r.read_json("run.json")["run_id"], f"Review: {r.path.name}", photos, decs, previews=a.previews)
     r.event("review_built", rows=n, out=out)
@@ -235,6 +239,9 @@ def cmd_apply_review(a):
     for k, t in tags.items():
         recs.append({"id": _pid(k), "tags": t})
     D.append(r.path / "decisions.jsonl", recs)
+    rv = r.path / "reviewed.json"
+    seen = set(json.loads(rv.read_text(encoding="utf-8"))) if rv.exists() else set()
+    rv.write_text(json.dumps(sorted(seen | {str(k) for k in ratings})), encoding="utf-8")
     r.event("apply_review", ratings=len(ratings), overrides=len(ov), tag_edits=len(tags))
     if ov and a.feedback_log:
         feedback.append_overrides(a.feedback_log, r.read_json("run.json")["run_id"], ov)
@@ -301,7 +308,7 @@ def main(argv=None):
     add("payload", cmd_payload, ("--phase", dict(required=True)), ("--batch", dict(type=int)), ("--vocab-paths", dict()))
     add("verify", cmd_verify, ("--phase", dict(required=True)), ("--sent", dict(required=True, help="JSON list of ids sent")),
         ("--response", dict(required=True)), ("--batch", dict(type=int)), ("--tool", dict(default="")))
-    add("review", cmd_review, ("--batch", dict(type=int)), ("--out", dict()), ("--previews", dict(help="dir of previews to embed as thumbnails")))
+    add("review", cmd_review, ("--batch", dict(type=int)), ("--new", dict(action="store_true", help="only frames not covered by an earlier APPLY (checkpoints)")), ("--out", dict()), ("--previews", dict(help="dir of previews to embed as thumbnails")))
     add("apply-review", cmd_apply_review, ("--text", dict(required=True)), ("--feedback-log", dict()))
     add("report", cmd_report)
     add("status", cmd_status)
