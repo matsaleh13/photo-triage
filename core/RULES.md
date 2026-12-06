@@ -62,18 +62,22 @@ Rate 1 only when clearly one of:
 **When in doubt, 2.** In the folder wrapper a 1 moves files to `_rejected/`; in the Lightroom
 wrapper it is only a rating (never a flag, never a delete).
 
-## 4. Scene batching (mechanical: `phototriage plan`)
+## 4. Batching (mechanical: `phototriage plan`; changed 2026-12-06)
 
-Vision judgment degrades over many unrelated images and comparisons only make sense within a
-scene, so every run (both wrappers, any selection size) is split with the same algorithm:
-- a pause of >= 60 s (`--gap`) starts a new scene
-- scenes over 30 images (`--max-batch`) are split at the loosest internal gap, never through a burst
-- scenes under 5 images (`--min-batch`) merge into a neighbour
+Vision judgment degrades over many unrelated images, so every run (both wrappers, any selection size) is
+split with the same algorithm. Batches are **roughly equal in size, target ~45 images (loosely 30-55)**, and are
+cut at **natural time boundaries, but not at every boundary**: the bigger the pause in capture time, the better
+the cut, and a cut is never made inside a burst (pause < `--gap`, default 10 s) unless unavoidable. Small scenes
+are therefore grouped with their neighbours rather than becoming tiny batches, and large scenes are cut at their
+loosest pause near the middle. A selection of <= 55 images is one batch.
+- implemented as a small dynamic program (`batching.py`): size deviation from `--target` costs, a cut at a big
+  pause is cheap, a cut inside a burst is expensive; `--min-batch 30` / `--max-batch 55` bound it softly/hard
 - capture time is EXIF DateTimeOriginal (folder) / Lightroom dateTimeOriginal (LR); folder falls back to mtime
 
-Each batch is one vision pass (<= ~30 previews, fetched <= 10 per call so none are silently
-dropped; every id must come back as an image before it is rated). Duplicate catalog records
-(same filename + capture time, different ids) are rated once and mirrored (`duplicates.json`).
+Each batch is one vision pass (<= ~55 previews, fetched <= 10 per call so none are silently dropped; every id
+must come back as an image before it is rated). Rate a big batch in sub-fragments of ~10-13 frames. Duplicate
+catalog records (same filename + capture time, different ids) are rated once and mirrored (`duplicates.json`).
+In interactive mode the review page is per batch (section 9), so batch size is also the review-page size.
 
 ## 5. Brackets and stacks (mechanical detection, vision confirms)
 
@@ -123,16 +127,17 @@ Interactive overrides go back into the log automatically (`apply-review --feedba
 
 ## 9. Modes
 
-- **Interactive**: review in checkpoints, not once at the end (decided 2026-12-06). Send a checkpoint
-  `review.html` roughly every 100 rated frames (or at the end of the batch that crosses 100), and a final one for
-  the remainder; do not rate more than ~100 frames without the user seeing results. Each checkpoint is a NEW page with only
-  frames not yet reviewed: build it with `phototriage review --run RUN --previews <preview dir> --new`
-  (`apply-review` records what each APPLY covered), and say plainly that it is a new page: file names (never ids), an embedded preview thumbnail
-  in every row (so the user never has to look the file up; the `--previews` flag is required, never omit it),
-  one dropdown per photo preselected with my rating, editable tag box, Apply at top and bottom, live per-star
-  tiles, "N changed" counter. Deliver it with `display: render`. Nothing is written until the user pastes the
-  APPLY text (`apply-review`), which logs overrides and feeds the feedback log. Rate the next checkpoint's
-  frames while waiting; apply overrides before the write phase.
+- **Interactive**: one review page per scene batch (decided 2026-12-06, replaces the ~100-frame checkpoints).
+  As soon as a batch is rated and recorded, build and send that batch's own page:
+  `phototriage review --run RUN --batch N --previews <preview dir> --out RUN/review_batch_NN.html`.
+  Say plainly that it is a new page for batch N. Never append to, or resend, an earlier page, and never put
+  already-reviewed frames on a new one (`--new` also skips frames covered by an earlier APPLY). Each page has:
+  file names (never ids), an embedded preview thumbnail in every row (`--previews` is required, never omit it;
+  480px, do not shrink), one dropdown per photo preselected with my rating, editable tag box, Apply at top and
+  bottom, live per-star tiles, "N changed" counter. Deliver with `display: render`. Nothing is written until the
+  user pastes that page's APPLY text (`apply-review`), which logs overrides and feeds the feedback log.
+  Keep rating the next batch while waiting, but read the feedback log first so earlier corrections apply, and
+  apply all pending overrides before the write phase.
 - **Autonomous**: no approval. Plan the whole selection first, tell the user the plan in one line, then per
   batch: view previews -> record decisions -> payload -> write -> verify -> checkpoint. State lives in the run
   folder, so a compaction or crash resumes with `status` + `next`. Retry a failed write once; if it still fails,

@@ -83,10 +83,10 @@ def cmd_export_folder(a):
 def cmd_plan(a):
     r = _run(a)
     photos = [p for p in _photos(r) if p["id"] not in {d["id"] for d in r.read_json("duplicates.json", [])}]
-    plan = batching.plan_batches(photos, a.gap, a.max_batch, a.min_batch)
+    plan = batching.plan_batches(photos, a.gap, a.max_batch, a.min_batch, a.target)
     stacks = brackets.detect(photos)
     r.write_json("batches.json", plan); r.write_json("stacks.json", stacks)
-    r.event("plan", batches=len(plan), stacks=len(stacks), gap=a.gap, max=a.max_batch, min=a.min_batch)
+    r.event("plan", batches=len(plan), stacks=len(stacks), gap=a.gap, max=a.max_batch, min=a.min_batch, target=a.target)
     print(json.dumps({"batches": [{"batch": b["batch"], "n": len(b["ids"])} for b in plan],
                       "stacks": [{"id": s["stack_id"], "kind": s["kind"], "n": len(s["members"])} for s in stacks]}))
 
@@ -298,7 +298,8 @@ def main(argv=None):
     add("ingest-folder", cmd_ingest_folder, ("--folder", dict(required=True)), ("--files", dict(nargs="*")))
     add("export-folder", cmd_export_folder, ("--out", dict(required=True)))
     add("plan", cmd_plan, ("--gap", dict(type=float, default=batching.DEFAULT_GAP_S)),
-        ("--max-batch", dict(type=int, default=batching.DEFAULT_MAX)), ("--min-batch", dict(type=int, default=batching.DEFAULT_MIN)))
+        ("--max-batch", dict(type=int, default=batching.DEFAULT_MAX)), ("--min-batch", dict(type=int, default=batching.DEFAULT_MIN)),
+        ("--target", dict(type=int, default=batching.DEFAULT_TARGET)))
     add("next", cmd_next, ("--phase", dict(required=True, choices=["rating", "keywords", "palette", "geotag"])))
     add("record", cmd_record, ("--file", dict(required=True)), ("--phases", dict(default="rating,keywords")))
     add("check", cmd_check, ("--phases", dict(default="rating,keywords")))
