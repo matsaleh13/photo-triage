@@ -1,0 +1,19 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "decision (one line of decisions.jsonl; later lines for the same id merge field by field)",
+ "type": "object",
+ "required": ["id"],
+ "properties": {
+  "id": {"type": ["integer", "string"], "description": "Lightroom catalog id, or file name in the folder wrapper"},
+  "name": {"type": "string"},
+  "batch": {"type": "integer"},
+  "rating": {"type": "integer", "minimum": 1, "maximum": 5},
+  "tags": {"type": "array", "items": {"type": "string"}, "maxItems": 10},
+  "palette": {"type": "array", "items": {"type": "string", "pattern": "^palette-"}, "maxItems": 3},
+  "geo": {"type": "object", "properties": {"lat": {"type": "number"}, "lon": {"type": "number"},
+          "source": {"type": "string"}, "status": {"type": "string"}}},
+  "stack_id": {"type": ["string", "null"]},
+  "stack_role": {"enum": ["component", "composite", null]},
+  "reason": {"type": "string", "description": "one sentence, why this rating"}
+ }
+}

@@ -1,0 +1,6 @@
+runs/
+__pycache__/
+*.pyc
+feedback-log.json
+*.pkl
+.pytest_cache/
