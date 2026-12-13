@@ -19,7 +19,8 @@ retroactive run, in Lightroom: Metadata > Read Metadata from Files (see SKILL no
 - Tracks: top-level *.gpx files in each --tracks dir (GPX 1.0/1.1 <trkpt> with <time>, UTC).
   Points tagged <src>network</src> (coarse cell/wifi fixes) are excluded.
 - Images: JPG/ORF/XMP found recursively via exiftool; grouped into one entry per stem.
-- Camera time is naive local time; converted with --tz unless OffsetTimeOriginal exists.
+- Camera time is naive local time; converted using the photo's own offset: OffsetTimeOriginal, else Nikon TimeZone (+1 h if DaylightSavings is on),
+  else --tz (default America/Chicago, DST-aware). --camera-utc-offset overrides all of that for the whole run.
   --clock-offset is seconds the camera clock runs AHEAD of true time (subtracted).
 - Tracks also come from GPX inside top-level *.zip files (e.g. the Drive download), nested zips included;
   overlapping points are de-duplicated by timestamp.
@@ -192,7 +193,8 @@ def scan_images(roots, exiftool, include_underscore=False):
     for root in roots:
         cmd = [exiftool, '-json', '-n', '-r', '-q', '-charset', 'filename=utf8',
                '-ext', 'jpg', '-ext', 'orf', '-ext', 'xmp',
-               '-DateTimeOriginal', '-OffsetTimeOriginal', '-GPSLatitude', '-GPSLongitude', str(root)]
+               '-DateTimeOriginal', '-OffsetTimeOriginal', '-Nikon:TimeZone', '-Nikon:DaylightSavings',
+               '-GPSLatitude', '-GPSLongitude', str(root)]
         p = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8')
         if p.stdout.strip():
             for r in json.loads(p.stdout):
@@ -225,7 +227,7 @@ def group_stems(recs):
         elif style == 'dotted': g['xmp_dotted'] = True
         if ext in ('.jpg', '.orf') or g['dt'] is None:
             if r.get('DateTimeOriginal') and (g['dt'] is None or ext in ('.jpg', '.orf')):
-                g['dt'], g['off'] = str(r['DateTimeOriginal']), r.get('OffsetTimeOriginal')
+                g['dt'], g['off'] = str(r['DateTimeOriginal']), camera_offset(r)[0]
         la, lo = r.get('GPSLatitude'), r.get('GPSLongitude')
         if isinstance(la, (int, float)) and isinstance(lo, (int, float)) and (la or lo):
             g['gps'] = True
@@ -237,8 +239,35 @@ def parse_offset(txt):
     return None if not m else (int(m.group(2)) * 3600 + int(m.group(3)) * 60) * (1 if m.group(1) == '+' else -1)
 
 
+def camera_offset(r):
+    """UTC offset of the camera clock for one photo, from the photo's own metadata -> (offset_string, kind).
+    1. OffsetTimeOriginal (OM-5, TG-6, most modern cameras): kind 'exif'.
+    2. Nikon maker notes: TimeZone (+1 h when DaylightSavings is on): kind 'nikon'. Nikon bodies record their
+       World Time setting per frame, so a camera moved between zones (or CST -> UTC) is handled per photo.
+    3. Neither: (None, 'none'): the caller falls back to --tz (default America/Chicago, DST-aware).
+    exiftool may be run with -n, so TimeZone can be minutes (-360) or text ('-06:00'), DaylightSavings 0/1 or 'Yes'/'No'."""
+    o = r.get('OffsetTimeOriginal')
+    if parse_offset(o) is not None:
+        return str(o).strip(), 'exif'
+    tzv = r.get('TimeZone')
+    if tzv is None or tzv == '':
+        return None, 'none'
+    if isinstance(tzv, str) and ':' in tzv:
+        base = parse_offset(tzv)
+        if base is None: return None, 'none'
+    else:
+        try: base = int(float(tzv)) * 60
+        except (TypeError, ValueError): return None, 'none'
+    dst = r.get('DaylightSavings')
+    on = dst is True or str(dst).strip().lower() in ('1', 'yes', 'true', 'on')
+    secs = base + (3600 if on else 0)
+    sign = '-' if secs < 0 else '+'
+    secs = abs(secs)
+    return f'{sign}{secs // 3600:02d}:{secs % 3600 // 60:02d}', 'nikon'
+
+
 def to_epoch(dt, off, tz, forced=None):
-    """Naive camera time -> UTC epoch. Priority: forced offset > EXIF OffsetTimeOriginal > tz database."""
+    """Naive camera time -> UTC epoch. Priority: forced offset > per-photo offset (camera_offset: OffsetTimeOriginal or Nikon TimeZone+DST) > tz database."""
     d = datetime.strptime(dt[:19], '%Y:%m:%d %H:%M:%S')
     secs = forced if forced is not None else parse_offset(off)
     if secs is not None:
@@ -366,7 +395,7 @@ def files_mode(a, exiftool, tz, forced):
         T, LA, LO, TLS, VIS = merge_timeline(T, LA, LO, TT, TLA, TLO, V, a.timeline_window)
         print(f'timeline: {len(TT):,} points + {len(V):,} visits; {len(TLS):,} breadcrumb and {len(VIS):,} visit points fill holes in the logger tracks [{time.time()-t0:.0f}s]')
     with tempfile.NamedTemporaryFile('w', suffix='.args', delete=False, encoding='utf-8') as f:
-        f.write('-json\n-n\n-DateTimeOriginal\n-OffsetTimeOriginal\n' + '\n'.join(paths) + '\n'); argf = f.name
+        f.write('-json\n-n\n-DateTimeOriginal\n-OffsetTimeOriginal\n-Nikon:TimeZone\n-Nikon:DaylightSavings\n' + '\n'.join(paths) + '\n'); argf = f.name
     p = subprocess.run([exiftool, '-charset', 'filename=utf8', '-@', argf], capture_output=True, text=True, encoding='utf-8')
     os.unlink(argf)
     info = {Path(r['SourceFile']).as_posix().lower(): r for r in json.loads(p.stdout or '[]')}
@@ -378,7 +407,9 @@ def files_mode(a, exiftool, tz, forced):
         if not dt:
             st, la, lo, gap = 'no_time', None, None, None
         else:
-            t = to_epoch(str(dt), r.get('OffsetTimeOriginal'), tz, forced) - a.clock_offset
+            off, kind = camera_offset(r)
+            counts['clock_' + ('forced' if forced is not None else kind)] += 1
+            t = to_epoch(str(dt), off, tz, forced) - a.clock_offset
             st, la, lo, gap, _d = match(t, T, LA, LO, a.max_gap, a.snap, a.stationary_max_gap, a.stationary_radius)
             if la is not None: src = tl_source(t, T, TLS, VIS)
         counts[st] += 1
@@ -394,7 +425,7 @@ def main():
     ap.add_argument('roots', nargs='*'); ap.add_argument('--tracks', nargs='*', default=[])
     ap.add_argument('--tz', default='America/Chicago'); ap.add_argument('--clock-offset', type=float, default=0.0)
     ap.add_argument('--max-gap', type=float, default=600); ap.add_argument('--snap', type=float, default=120)
-    ap.add_argument('--camera-utc-offset', default=None, help='e.g. -06:00. Fixed UTC offset of the camera clock; overrides EXIF OffsetTimeOriginal. Use when the camera stays on one zone (or stored offsets are wrong).')
+    ap.add_argument('--camera-utc-offset', default=None, help='e.g. -06:00. Optional. Fixed UTC offset applied to EVERY photo in the run, overriding the per-photo offset from the metadata (OffsetTimeOriginal, Nikon TimeZone+DST). Leave unset for mixed-camera runs; use only when stored offsets are known to be wrong for a single camera.')
     ap.add_argument('--stationary-radius', type=float, default=100, help='m: endpoints this close => treated as stationary')
     ap.add_argument('--stationary-max-gap', type=float, default=10800, help='s: longest hole bridged by the stationary rule')
     ap.add_argument('--include-underscore', action='store_true', help='also scan folders starting with _ (_preview, _rejected, _low_score); default: skip them')
@@ -453,7 +484,7 @@ def main():
     for ym in sorted(audit): print(f'  {ym}: ' + ', '.join(f'{k} x{v}' for k, v in sorted(audit[ym].items())))
     allv = Counter(); [allv.update(c) for c in audit.values()]
     print('  distinct offsets overall:', dict(allv))
-    print('  using:', f'forced {a.camera_utc_offset}' if forced is not None else 'EXIF offset when present, else ' + a.tz)
+    print('  using:', f'forced {a.camera_utc_offset}' if forced is not None else 'per-photo offset (OffsetTimeOriginal, else Nikon TimeZone+DST), else ' + a.tz)
 
     rows, by_ym, per_day, near_home, todo = [], defaultdict(Counter), defaultdict(list), 0, []
     for g in G:

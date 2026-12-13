@@ -22,11 +22,11 @@ $GT = "$P\skills\photo-geotag\geotag.py"
 $LOC = "$OD\Pictures\Import\Loc"
 
 # 1. Dry run over one camera's library (no writes). Report: $P\geotag-dryrun-OM-5.csv
-python $GT "$OD\Pictures\Library\OM-5" --tracks $LOC --camera-utc-offset -06:00 --out "$P\geotag-dryrun-OM-5.csv"
+python $GT "$OD\Pictures\Library\OM-5" --tracks $LOC --out "$P\geotag-dryrun-OM-5.csv"
 
 # 2. Small staged write (first 50 matches by capture time), or a date window
-python $GT "$OD\Pictures\Library\OM-5" --tracks $LOC --camera-utc-offset -06:00 --apply --limit 50
-python $GT "$OD\Pictures\Library\OM-5" --tracks $LOC --camera-utc-offset -06:00 --apply --date-from 2025-04-01 --date-to 2025-04-30
+python $GT "$OD\Pictures\Library\OM-5" --tracks $LOC --apply --limit 50
+python $GT "$OD\Pictures\Library\OM-5" --tracks $LOC --apply --date-from 2025-04-01 --date-to 2025-04-30
 
 # 3. Full write: same command with --apply and no filter. Backups go to $P\geotag-backups\<timestamp>\
 
@@ -34,7 +34,7 @@ python $GT "$OD\Pictures\Library\OM-5" --tracks $LOC --camera-utc-offset -06:00 
 python $GT --restore "$P\geotag-backups\<timestamp>"
 
 # New-import usage (ingest step 7b): point at the import folder instead of Library
-python $GT "$OD\Pictures\Import\Olympus" --tracks $LOC --camera-utc-offset -06:00 --apply
+python $GT "$OD\Pictures\Import\Olympus" --tracks $LOC --apply
 ```
 
 A full run takes about 2 minutes for OM-5 (about 13 s loading tracks, about 100 s scanning ~9,000 files with exiftool). The Windows-MCP PowerShell tool times out at 60 s, so from a Claude session start it in the background and poll the log:
@@ -83,11 +83,13 @@ Altitude is not written (phone GPS altitude is noisy).
 
 The geotagger needs the camera clock's **offset from UTC to be constant and known**, not to match local time.
 
-- Policy: keep the OM-5 on **fixed Central Standard Time (UTC-06:00) all year and do not change it when travelling or at DST**. Run with `--camera-utc-offset -06:00`.
+- Policy: keep the OM-5 on **fixed Central Standard Time (UTC-06:00) all year and do not change it when travelling or at DST**. No offset override is needed: the OM-5 writes `OffsetTimeOriginal = -06:00` in every frame and that is used per photo.
 - Do not set the camera to UTC: Amok names files and folders from `DateTimeOriginal`, so anything shot after about 7 PM Central would be filed under the next day.
-- Conversion priority: `--camera-utc-offset` > EXIF `OffsetTimeOriginal` > `--tz` (default America/Chicago, with DST).
+- Conversion priority: `--camera-utc-offset` (forced onto every photo in the run; avoid it) > the photo's own offset (`OffsetTimeOriginal`, else the Nikon `TimeZone`, plus 1 h when `DaylightSavings` is on) > `--tz` (default America/Chicago, with DST).
 - Every OM-5 frame has `OffsetTimeOriginal = -06:00`, even Mar to Nov, so the field cannot tell us whether the clock follows DST. **Verified 2026-10-04 (by eye on the camera):** the OM-5 is set to UTC-6 while Austin is on daylight time (UTC-5), so it is on fixed CST and `--camera-utc-offset -06:00` is correct. That proves today's setting only. Summer 2025 was then checked against the pins: 3 to 4 photos from a Corpus Christi stop in June 2025 where the user was only about 20 minutes landed on the right spot (an hour of clock error would have put them elsewhere), so the clock was on CST that summer too. Backyard shots cannot test the clock, since the pins would land at home either way. If the clock turns out to have followed DST, replace the single override with per-date-range offsets.
-- 5 OM-5 frames have no offset at all; the override gives them the same rule as everything else.
+- 5 OM-5 frames have no offset at all; they fall back to `--tz` (Chicago, DST-aware), which is an hour off in summer if the camera sits on CST.
+- **Nikon D5300 / D70 (found 2026-12-13):** Nikon bodies write `TimeZone` and `DaylightSavings` into the maker notes of every frame, and the tool uses them per photo. D5300 history from its own tags: `-06:00` with DST on from 2022-07 to 2023-07 (UTC-5; the flag stayed on through Dec 2022), `-06:00` with DST off in 2023-02/03 (UTC-6), a UK-zone trip 2022-10-11 to 10-20 (`+00:00`, DST on = UTC+1), and fixed UTC (`+00:00`, DST off) from 2023-08-29 to 2024-10-20. Its 13 untagged frames (2023-04 to 2024-08) fall back to Chicago time. The D70 (247 files) carries neither tag, so it also falls back to Chicago time. TG-6: writes `OffsetTimeOriginal` (`-06:00` on 2,200 frames, `+09:00` on 72 from a Japan trip, none on 753).
+- **Do not force one offset on a mixed-camera run.** A forced `--camera-utc-offset` (or the plugin's old fixed offset) is applied to every photo, so on 2026-12-13 it mis-tagged 1,881 D5300 frames (a UTC camera) with `-06:00`, and a second run with `+00:00` then mis-tagged 182 OM-5 frames. Leave it unset; use it only when one camera's stored offsets are known to be wrong.
 - Drift: camera clocks wander. Photograph the phone clock at the start of a trip and pass `--clock-offset SECONDS` (camera ahead of true time) if it has drifted.
 - The run prints a per-month table of `OffsetTimeOriginal` values; a change in it means the camera setting changed.
 - A sanity check, "days with implausible position jumps", counts days where consecutive tagged frames imply more than 70 m/s. It catches gross clock errors only, not a one-hour shift.
@@ -115,14 +117,14 @@ The geotagger needs the camera clock's **offset from UTC to be constant and know
 
 - **Geotag Selected Photos from GPS Tracks** runs on whatever is selected (a handful of photos, a collection, a whole folder).
 - **Remove GPS from Selected Photos** clears the location in the catalog for the selected photos (asks for confirmation first). This is the way to reverse a run.
-- **Geotag Settings...** sets the Python path, the path to `geotag.py`, the tracks folder, the camera UTC offset (default `-06:00`), an optional exiftool path, and whether to overwrite photos that already have GPS. Defaults match this machine; change them on another PC.
+- **Geotag Settings...** sets the Python path, the path to `geotag.py`, the tracks folder, an optional forced UTC offset (leave empty: it applies to every photo in the run), an optional exiftool path, and whether to overwrite photos that already have GPS. Defaults match this machine; change them on another PC.
 
 **Install:** Lightroom > File > Plug-in Manager > Add > choose the `GeotagFromTracks.lrdevplugin` folder. Open Geotag Settings once to confirm the paths.
 
 **How it works:** the plugin writes the selected photos' file paths to a temp list and runs `geotag.py --files-from list --emit-tsv out --track-cache cache` (selection mode: matches capture times, writes a TSV, **never touches the image files**). It then sets GPS **in the Lightroom catalog** through the SDK, and adds every photo it tagged to a collection, **Geotag Runs > <date time>**. With "Automatically write changes into XMP" on, Lightroom writes the sidecars or embedded metadata itself, so there is **no Save/Read Metadata step and no clobber risk**. If auto-write is off, run Metadata > Save Metadata to Files afterward; that is safe here because the catalog now holds the GPS.
 
 - First run parses all tracks (about 30 s); the parsed index is cached in the temp folder, so later runs take about a second plus the exiftool read.
-- Time comes from the file's EXIF (camera clock + `--camera-utc-offset`), not from an edited catalog capture time.
+- Time comes from the file's EXIF (camera clock + the photo's own offset), not from an edited catalog capture time.
 - Photos that already have GPS in the catalog are skipped unless "overwrite" is ticked; videos are skipped.
 - Pairs: the photo's master file is the ORF, so the time is read from the ORF.
 - To fix up photos the script already wrote to files with `--apply` but the catalog does not know about yet: just select them and run the plugin. The catalog gets the same coordinates, and Read Metadata from Files is not needed.
@@ -153,13 +155,13 @@ Timeline validation (2026-10-04, `OM-5/2025/10`, 205 photos from a week at one c
 
 OM-5 library geotagged 2026-10-04 with the plugin, in two runs (all counts match the files on disk; Lightroom's Folders-panel counts were inflated by deleted images and are not reliable): `2025` 1,583 photos = 1,357 tagged (1,204 logger, 16 Timeline breadcrumbs, 137 Timeline visits) + 18 no usable track + 2 no capture time + 206 already tagged; `2026` 992 photos = 727 tagged (166 logger, 379 breadcrumbs, 182 visits) + 85 no usable track + 180 already tagged. Spot checks: May 2025 backyard shots cluster at home; June 2025 Corpus Christi checks out; Mar to Apr 2026 neighbourhood-walk shots are only verified to within about half a mile (Timeline breadcrumbs are weaker from 2026-04, see above).
 
-Other cameras (Nikon D5300 / D70): the Geotag Settings offset applies to every photo in a run, so **clear the Camera UTC offset field before geotagging Nikon folders** (use the EXIF offset or the Chicago timezone) after checking how those clocks are set; do not mix cameras in one run. Run in chunks (a year or a few months) and glance at the Map module after each.
+Other cameras: mixed-camera runs are safe now because each photo uses its own offset (see the clock section); leave the plugin's forced offset empty. Run in chunks (a year or a few months) and glance at the Map module after each. Verify a Nikon result against a place you remember before trusting a whole year.
 
 Baseline, OM-5 dry run 2026-10-03: 2,575 stems; 1,494 interpolated, 150 stationary, 4 snapped (1,648 taggable, 64%); 926 untagged (763 in the 2025-08-30 to 2026-04-24 hole, the rest short logger-off periods in Mar, May and Jun 2025 and May and Jul 2026); 0 already tagged; 56 JPEG-only stems; 685 digiKam-style sidecars ignored.
 
 ## Other cameras
 
-`Library/` camera folders use model names (`OM-5`, `NIKON D5300`, `NIKON D70`, `TG-6`), not the import-side `Olympus`/`Nikon`. The D5300 and TG-6 have built-in GPS and likely already carry positions (the legacy digiKam database lists about 5,400 such images; not verified against the files), so a run there should mostly report `has_gps`. Each camera clock needs its own `--camera-utc-offset`. Tracks only start in 2022-09, so older frames show `no_coverage`. Do not run on `phone`, `scanner` or `Loc`.
+`Library/` camera folders use model names (`OM-5`, `NIKON D5300`, `NIKON D70`, `TG-6`), not the import-side `Olympus`/`Nikon`. The D5300 and TG-6 have built-in GPS and likely already carry positions (the legacy digiKam database lists about 5,400 such images; not verified against the files), so a run there should mostly report `has_gps`. Each photo's own offset tag is used (see the clock section). Tracks only start in 2022-09, so older frames show `no_coverage`. Do not run on `phone`, `scanner` or `Loc`.
 
 ## Known limitations / ideas
 
@@ -168,4 +170,4 @@ Baseline, OM-5 dry run 2026-10-03: 2,575 stems; 1,494 interpolated, 150 stationa
 - Timeline `activity` segments and `rawSignals` are ignored; Timeline breadcrumbs can be sparse (gaps over 600 s are not interpolated). A larger `--max-gap` would recover more of the remaining hole photos at the cost of accuracy.
 - No pure-Python writer: `--apply` needs exiftool (Windows only). The dry run also needs exiftool for reading.
 - No reverse geocoding (city/state fields) and no location keywords; Lightroom's own address lookup can do this once GPS exists.
-- A single `--camera-utc-offset` covers the whole run; per-date-range offsets are not implemented.
+- A forced `--camera-utc-offset` covers the whole run; per-date-range offsets are not implemented (not needed for the Nikon: its tags change with the setting).
